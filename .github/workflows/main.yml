@@ -1,0 +1,58 @@
+name: rdpp
+
+on:
+  workflow_dispatch:
+
+jobs:
+  secure-rdp:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 3600
+
+    steps:
+      - name: Update and install required packages
+        run: |
+          sudo apt update && sudo apt upgrade -y
+          sudo apt install -y xrdp ufw wget
+
+      - name: Configure XRDP and Firewall
+        run: |
+          # Enable XRDP service
+          sudo systemctl enable xrdp
+          sudo systemctl start xrdp
+
+          # Allow RDP port through UFW
+          sudo ufw allow 3389/tcp
+          sudo ufw reload
+
+      - name: Create RDP User with Secure Password
+        run: |
+          # Generate a strong password
+          PASSWORD=$(< /dev/urandom tr -dc 'A-Za-z0-9!@#$%&*()_+{}[]' | head -c 16)
+          sudo useradd -m -s /bin/bash rdpuser
+          echo "rdpuser:$PASSWORD" | sudo chpasswd
+          sudo usermod -aG sudo rdpuser
+
+          echo "RDP_CREDS=User: rdpuser | Password: $PASSWORD" >> $GITHUB_ENV
+
+      - name: Install Tailscale
+        run: |
+          curl -fsSL https://tailscale.com/install.sh | sh
+          sudo tailscale up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} --hostname=gh-runner-$GITHUB_RUN_ID
+
+      - name: Verify RDP Accessibility
+        run: |
+          TS_IP=$(tailscale ip -4)
+          echo "TAILSCALE_IP=$TS_IP" >> $GITHUB_ENV
+          nc -zv $TS_IP 3389
+
+      - name: Maintain Connection
+        run: |
+          echo "=== RDP ACCESS ==="
+          echo "Address: $TAILSCALE_IP"
+          echo "Username: rdpuser"
+          echo "Password: $RDP_CREDS"
+          echo "=================="
+          while true; do
+            echo "[$(date)] RDP Active - Press Ctrl+C to terminate"
+            sleep 300
+          done
